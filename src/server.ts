@@ -17,7 +17,7 @@ async function startServer() {
   };
 
   process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown);
+  process.once("SIGTERM", shutdow);
 }
 
 if (require.main === module) {
