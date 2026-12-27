@@ -1,3 +1,4 @@
+/// <reference path="./types/express.d.ts" />
 import express from "express";
 import cors from "cors";
 import { checkDatabaseConnection } from "./config/db";
@@ -30,18 +31,20 @@ if (env.NODE_ENV === "development") {
   allowedOrigins.add("http://localhost:3000");
 }
 
-app.use(cors({
-  origin(origin, callback) {
-    if (!origin || allowedOrigins.has(origin)) {
-      callback(null, true);
-      return;
-    }
-    callback(new AppError("Origin is not allowed by CORS.", 403));
-  },
-  credentials: true,
-  allowedHeaders: ["Content-Type", "Authorization", "Stripe-Signature"],
-  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-}));
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.has(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new AppError("Origin is not allowed by CORS.", 403));
+    },
+    credentials: true,
+    allowedHeaders: ["Content-Type", "Authorization", "Stripe-Signature"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  }),
+);
 
 app.get("/health", (_request, response) => {
   response.json({ success: true, data: { status: "ok" } });
@@ -50,7 +53,10 @@ app.get("/health", (_request, response) => {
 app.get("/ready", async (_request, response) => {
   try {
     await checkDatabaseConnection();
-    response.json({ success: true, data: { status: "ready", database: "connected" } });
+    response.json({
+      success: true,
+      data: { status: "ready", database: "connected" },
+    });
   } catch (error) {
     console.error("MongoDB readiness check failed.", error);
     response.status(503).json({
