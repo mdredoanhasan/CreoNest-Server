@@ -31,6 +31,14 @@ if (env.NODE_ENV === "development") {
   allowedOrigins.add("http://localhost:3000");
 }
 
+app.get("/", (_request, response) => {
+  response.json({
+    success: true,
+    message: "PixelMart API is running.",
+    endpoints: { health: "/health", readiness: "/ready" },
+  });
+});
+
 app.use(
   cors({
     origin(origin, callback) {
