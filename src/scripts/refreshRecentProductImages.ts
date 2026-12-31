@@ -1,5 +1,6 @@
 import { connectToDatabase } from "../config/db";
 import type { ProductDocument } from "../types";
+import { findStoredFile, storeFile } from "../utils/mongoFileStorage";
 
 const imageOverrides = [
   {
@@ -58,6 +59,28 @@ function getImageUrl(photoId: string) {
   return `https://images.unsplash.com/${photoId}?auto=format&fit=crop&w=1200&q=85`;
 }
 
+async function cacheImageOnServer(sourceUrl: string, productName: string) {
+  const response = await fetch(sourceUrl, { signal: AbortSignal.timeout(20_000) });
+  if (!response.ok) {
+    throw new Error(`Could not fetch the replacement image for ${productName}: ${response.status}.`);
+  }
+
+  const contentType = response.headers.get("content-type")?.split(";")[0].trim() ?? "";
+  if (!contentType.startsWith("image/")) {
+    throw new Error(`The replacement image for ${productName} is not an image.`);
+  }
+
+  const image = Buffer.from(await response.arrayBuffer());
+  if (!image.length || image.length > 5 * 1024 * 1024) {
+    throw new Error(`The replacement image for ${productName} must be 5 MB or smaller.`);
+  }
+
+  const extension = contentType.slice("image/".length).replace(/[^a-z0-9]/gi, "") || "img";
+  const filename = `${productName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.${extension}`;
+  const fileId = await storeFile(image, filename, contentType, "public");
+  return `/api/files/${fileId}`;
+}
+
 async function refreshRecentProductImages() {
   const client = await connectToDatabase();
   try {
@@ -74,19 +97,26 @@ async function refreshRecentProductImages() {
     }
 
     const productsByName = new Map(products.map((product) => [product.name, product]));
-    const pendingUpdates = imageOverrides.flatMap((override) => {
+    const pendingUpdates = [];
+    for (const override of imageOverrides) {
       const product = productsByName.get(override.name);
       if (!product || product.category !== override.category) {
         throw new Error(`Could not uniquely match ${override.name}.`);
       }
 
-      const image = getImageUrl(override.photoId);
+      const fileId = /^\/api\/files\/([a-f\d]{24})$/i.exec(product.thumbnail)?.[1];
+      const storedFile = fileId ? await findStoredFile(fileId, "public") : null;
+      const contentType = storedFile?.metadata?.contentType;
+      const image = storedFile && typeof contentType === "string" && contentType.startsWith("image/")
+        ? product.thumbnail
+        : await cacheImageOnServer(getImageUrl(override.photoId), override.name);
       const previewMatches = product.previewImages.length === 1
         && product.previewImages[0] === image;
-      if (product.thumbnail === image && previewMatches) return [];
 
-      return [{ product, image }];
-    });
+      if (product.thumbnail !== image || !previewMatches) {
+        pendingUpdates.push({ product, image });
+      }
+    }
 
     if (pendingUpdates.length) {
       const result = await collection.bulkWrite(pendingUpdates.map(({ product, image }) => ({
@@ -115,14 +145,22 @@ async function refreshRecentProductImages() {
     const allPreviewsMatch = verifiedProducts.every(({ thumbnail, previewImages }) =>
       previewImages.length === 1 && previewImages[0] === thumbnail,
     );
+    const storedImages = await Promise.all(verifiedProducts.map(async ({ thumbnail }) => {
+      const fileId = /^\/api\/files\/([a-f\d]{24})$/i.exec(thumbnail)?.[1];
+      if (!fileId) return false;
+      const file = await findStoredFile(fileId, "public");
+      return typeof file?.metadata?.contentType === "string"
+        && file.metadata.contentType.startsWith("image/");
+    }));
 
     if (verifiedProducts.length !== imageOverrides.length
       || uniqueImages.size !== imageOverrides.length
-      || !allPreviewsMatch) {
+      || !allPreviewsMatch
+      || !storedImages.every(Boolean)) {
       throw new Error("Recent product image verification failed.");
     }
 
-    console.log(`Verified unique images for ${verifiedProducts.length} recent products.`);
+    console.log(`Verified ${verifiedProducts.length} unique images in public server storage.`);
   } finally {
     await client.close();
   }
