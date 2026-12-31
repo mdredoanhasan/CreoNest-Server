@@ -93,10 +93,15 @@ router.get("/", asyncHandler(async (request, response) => {
   if (!sort) throw new AppError("Sort option is not supported.", 400);
 
   const products = (await getDatabase()).collection<ProductDocument>("products");
-  const total = await products.countDocuments(filter);
+  const [total, requestedItems] = await Promise.all([
+    products.countDocuments(filter),
+    products.find(filter).sort(sort).skip((pageInput - 1) * limit).limit(limit).toArray(),
+  ]);
   const totalPages = Math.ceil(total / limit);
   const page = Math.min(pageInput, Math.max(totalPages, 1));
-  const items = await products.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).toArray();
+  const items = page === pageInput
+    ? requestedItems
+    : await products.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).toArray();
   const sellerIds = [...new Set(items.map((product) => product.sellerId))];
   const sellers = await (await getDatabase()).collection<UserDocument>("users").find({
     $or: [{ id: { $in: sellerIds } }, { _id: { $in: sellerIds } }],

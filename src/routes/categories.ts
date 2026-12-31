@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getDatabase } from "../config/db";
 import { verifyAdmin } from "../middleware/verifyRole";
 import { verifyToken } from "../middleware/verifyToken";
-import type { CategoryDocument } from "../types";
+import type { CategoryDocument, ProductDocument } from "../types";
 import { asyncHandler } from "../utils/asyncHandler";
 import { AppError } from "../utils/AppError";
 import { sendResponse } from "../utils/sendResponse";
@@ -19,23 +19,35 @@ const categorySchema = z.object({
 
 router.get("/", asyncHandler(async (_request, response) => {
   const database = await getDatabase();
-  const categories = await database.collection<CategoryDocument>("categories")
-    .find({ isActive: true }).sort({ name: 1 }).toArray();
-  const enriched = await Promise.all(categories.map(async (category) => {
-    const [count, topProduct] = await Promise.all([
-      database.collection("products").countDocuments({ status: "approved", category: category.name }),
-      database.collection("products").findOne(
-        { status: "approved", category: category.name },
-        { sort: { totalSales: -1 }, projection: { thumbnail: 1 } },
-      ),
-    ]);
+  const [categories, productSummaries] = await Promise.all([
+    database.collection<CategoryDocument>("categories")
+      .find({ isActive: true }).sort({ name: 1 }).toArray(),
+    database.collection<ProductDocument>("products").aggregate<{
+      _id: string;
+      count: number;
+      thumbnail?: string;
+    }>([
+      { $match: { status: "approved" } },
+      { $sort: { category: 1, totalSales: -1 } },
+      {
+        $group: {
+          _id: "$category",
+          count: { $sum: 1 },
+          thumbnail: { $first: "$thumbnail" },
+        },
+      },
+    ]).toArray(),
+  ]);
+  const summaryByCategory = new Map(productSummaries.map((summary) => [summary._id, summary]));
+  const enriched = categories.map((category) => {
+    const summary = summaryByCategory.get(category.name);
     return {
       ...category,
-      thumbnail: category.image ?? topProduct?.thumbnail
+      thumbnail: category.image ?? summary?.thumbnail
         ?? "https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&w=800&q=80",
-      count,
+      count: summary?.count ?? 0,
     };
-  }));
+  });
   sendResponse(response, 200, { categories: enriched });
 }));
 

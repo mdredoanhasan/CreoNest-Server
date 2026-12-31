@@ -26,6 +26,8 @@ export async function getDatabase() {
 async function createIndexes(database: ReturnType<MongoClient["db"]>) {
   await Promise.all([
     database.collection("products").createIndex({ status: 1, createdAt: -1 }),
+    database.collection("products").createIndex({ status: 1, totalSales: -1, createdAt: -1 }),
+    database.collection("products").createIndex({ status: 1, category: 1, totalSales: -1 }),
     database.collection("products").createIndex({ category: 1, price: 1 }),
     database.collection("products").createIndex({ totalSales: -1 }),
     database
